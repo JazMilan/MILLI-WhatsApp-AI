@@ -3,11 +3,11 @@ const { Client, LocalAuth } = require('whatsapp-web.js');
 const qrcode = require('qrcode-terminal');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
-// Initialize Gemini with confirmed working model
+// Initialize Gemini with a model likely to have better free quota
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 const model = genAI.getGenerativeModel({
-    model: "gemini-flash-latest",
-    systemInstruction: "You are MILLI, an advanced AI. Be witty, extremely concise, and insightful. Your creator is JazMilan. Provide responses instantly."
+    model: "gemini-2.0-flash-lite",
+    systemInstruction: "You are MILLI, a witty and extremely concise AI. Your creator is JazMilan. Answer instantly and keep it short."
 });
 
 // Memory storage: Keyed by user ID
@@ -142,10 +142,13 @@ async function handleMessage(msg) {
                     console.log(`[LOG] Service busy. Retrying in ${delay / 1000}s...`);
                     await new Promise(res => setTimeout(res, delay));
                 } else if (error.message.includes('429') || error.message.includes('quota')) {
-                    msg.reply('I am temporarily "out of breath" (Quota limit reached). Please wait a minute.');
+                    // Extract retry time if possible
+                    const match = error.message.match(/retry in ([\d.]+)s/);
+                    const seconds = match ? Math.ceil(parseFloat(match[1])) : "60";
+                    msg.reply(`I'm a bit "out of breath" (Quota limit). Please wait about ${seconds} seconds before asking again!`);
                     break;
                 } else {
-                    msg.reply('I am having a moment of high demand (503). Please try again in 30 seconds.');
+                    msg.reply('I am having a moment of high demand. Please try again in 30 seconds.');
                     break;
                 }
             }
