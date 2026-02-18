@@ -3,10 +3,10 @@ const { Client, LocalAuth } = require('whatsapp-web.js');
 const qrcode = require('qrcode-terminal');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
-// Initialize Gemini with a model likely to have better free quota
+// Initialize Gemini with a reliable Lite model for better quota
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 const model = genAI.getGenerativeModel({
-    model: "gemini-2.0-flash-lite",
+    model: "gemini-flash-lite-latest",
     systemInstruction: "You are MILLI, a witty and extremely concise AI. Your creator is JazMilan. Answer instantly and keep it short."
 });
 
