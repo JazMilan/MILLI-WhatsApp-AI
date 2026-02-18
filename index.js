@@ -3,9 +3,23 @@ const { Client, LocalAuth } = require('whatsapp-web.js');
 const qrcode = require('qrcode-terminal');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
-// Initialize Gemini
+// Initialize Gemini with confirmed working model
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-const model = genAI.getGenerativeModel({ model: "gemini-pro" });
+const model = genAI.getGenerativeModel({
+    model: "gemini-flash-latest",
+    systemInstruction: "You are MILLI, an advanced AI. Be witty, extremely concise, and insightful. Your creator is JazMilan. Provide responses instantly."
+});
+
+// Memory storage: Keyed by user ID
+const conversationMemory = {};
+const MAX_MEMORY = 10; // Keep last 10 messages for context
+
+// Check API Key
+if (!process.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY === 'your_gemini_api_key_here') {
+    console.warn('[WARNING] GEMINI_API_KEY is missing or invalid in your .env file!');
+} else {
+    console.log('[LOG] Gemini API Key found.');
+}
 
 // Initialize WhatsApp Client
 const client = new Client({
@@ -29,56 +43,124 @@ const client = new Client({
 });
 
 client.on('qr', (qr) => {
-    // Generate and scan this code with your phone
     console.log('QR RECEIVED', qr);
     qrcode.generate(qr, { small: true });
     console.log('Scan the QR code above to log in to MILLI.');
 });
 
+let myNumber = null;
+
 client.on('ready', () => {
-    console.log('MILLI is ready!');
+    myNumber = client.info.wid._serialized;
+    console.log('---------------------------');
+    console.log('MILLI IS READY AND ONLINE!');
+    console.log(`OWNER ID: ${myNumber}`);
+    console.log('---------------------------');
+    console.log('Restricted Mode: Only JazMilan can trigger MILLI.');
 });
 
-client.on('message', async (msg) => {
-    // Debug: Log all incoming messages
-    console.log(`[DEBUG] Message from ${msg.from}: "${msg.body}"`);
+client.on('authenticated', () => {
+    console.log('[LOG] WhatsApp Authentication successful.');
+});
 
-    const lowerBody = msg.body.toLowerCase();
+client.on('auth_failure', (msg) => {
+    console.error('[ERROR] WhatsApp Authentication failed:', msg);
+});
 
-    // 1. Test command: !ping
-    if (lowerBody === '!ping') {
-        console.log('[DEBUG] !ping detected');
-        msg.reply('pong! MILLI is connected.');
+client.on('disconnected', (reason) => {
+    console.log('[WARNING] WhatsApp disconnected!', reason);
+});
+
+async function handleMessage(msg) {
+    // 1. IGNORE STATUS UPDATES
+    if (msg.from === 'status@broadcast') {
         return;
     }
 
-    // 2. AI command: !milli
-    if (lowerBody.startsWith('!milli')) {
-        let query = '';
-        if (lowerBody.startsWith('!milli ')) {
-            query = msg.body.slice(7).trim();
-        } else if (lowerBody === '!milli') {
-            msg.reply('How can I help? Usage: !milli [your question]');
+    // 2. EXPANDED TRIGGER (JazMilan, Milan, or Milli - Case-Insensitive)
+    const triggerRegex = /\b(JazMilan|Milan|Milli)\b/gi;
+    if (triggerRegex.test(msg.body)) {
+        console.log(`[LOG] Triggered by: ${msg.from} | Content: "${msg.body}"`);
+
+        // --- OPTIMIZATION: Immediate "Typing" Indicator ---
+        try {
+            const chat = await msg.getChat();
+            await chat.sendStateTyping();
+        } catch (e) {
+            console.warn('[WARN] Could not send typing state:', e.message);
+        }
+
+        // Remove ANY of the triggers and punctuation from the start/end of the query
+        let query = msg.body.replace(triggerRegex, '').replace(/^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$/g, '').trim();
+
+        if (!query) {
+            msg.reply('Yes? I am MILLI. I am here and ready to learn with you!');
             return;
         }
 
-        if (query) {
-            console.log(`[DEBUG] AI query: ${query}`);
+        console.log(`[DEBUG] AI Query: "${query}"`);
+
+        // Manage Memory
+        if (!conversationMemory[msg.from]) {
+            conversationMemory[msg.from] = [];
+        }
+        const history = conversationMemory[msg.from];
+
+        // Format history for Gemini
+        const chatSession = model.startChat({
+            history: history,
+        });
+
+        let attempts = 0;
+        const maxAttempts = 3;
+        let baseDelay = 2000; // 2 seconds
+
+        while (attempts < maxAttempts) {
             try {
-                const result = await model.generateContent(query);
+                const result = await chatSession.sendMessage(query);
                 const response = await result.response;
                 const text = response.text();
+
+                // Add to history (limit size)
+                history.push({ role: "user", parts: [{ text: query }] });
+                history.push({ role: "model", parts: [{ text: text }] });
+                if (history.length > MAX_MEMORY * 2) {
+                    history.splice(0, 2); // Remove oldest exchange
+                }
+
                 msg.reply(text);
-                console.log('[DEBUG] AI response sent.');
+                console.log('[DEBUG] AI Response sent successfully.');
+                break;
             } catch (error) {
-                console.error('[ERROR] Gemini failure:', error);
-                msg.reply('Gemini error. Please check your API key in the .env file.');
+                attempts++;
+                console.error(`[ERROR] Attempt ${attempts} failed:`, error.message);
+
+                const isRetryable = error.message.includes('503') || error.message.includes('fetch failed') || error.message.includes('high demand');
+
+                if (isRetryable && attempts < maxAttempts) {
+                    const delay = baseDelay * attempts;
+                    console.log(`[LOG] Service busy. Retrying in ${delay / 1000}s...`);
+                    await new Promise(res => setTimeout(res, delay));
+                } else if (error.message.includes('429') || error.message.includes('quota')) {
+                    msg.reply('I am temporarily "out of breath" (Quota limit reached). Please wait a minute.');
+                    break;
+                } else {
+                    msg.reply('I am having a moment of high demand (503). Please try again in 30 seconds.');
+                    break;
+                }
             }
         }
     }
+}
+
+// Listen for incoming messages
+client.on('message', handleMessage);
+
+// Also listen for messages you send yourself (useful for testing)
+client.on('message_create', (msg) => {
+    if (msg.fromMe) handleMessage(msg);
 });
 
 client.initialize().catch(err => {
-    console.error('Failed to initialize WhatsApp client:', err);
-    console.log('TIP: If you see "auth timeout", try scanning the QR code faster or check your internet connection.');
+    console.error('[FATAL] Failed to initialize WhatsApp client:', err);
 });

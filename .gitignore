@@ -1,4 +1,9 @@
 .env
+node_modules/
+.wwebjs_auth/
+.wwebjs_cache/
+list_models.js
+test_fetch.js
 __pycache__/
 *.py[cod]
 *$py.class
