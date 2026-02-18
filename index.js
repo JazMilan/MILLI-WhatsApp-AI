@@ -11,7 +11,20 @@ const model = genAI.getGenerativeModel({ model: "gemini-pro" });
 const client = new Client({
     authStrategy: new LocalAuth(),
     puppeteer: {
-        args: ['--no-sandbox'],
+        headless: true,
+        args: [
+            '--no-sandbox',
+            '--disable-setuid-sandbox',
+            '--disable-extensions',
+            '--disable-dev-shm-usage',
+            '--disable-accelerated-2d-canvas',
+            '--no-first-run',
+            '--no-zygote',
+            '--disable-gpu',
+            '--disable-software-rasterizer',
+            '--single-process'
+        ],
+        protocolTimeout: 300000,
     }
 });
 
@@ -27,20 +40,45 @@ client.on('ready', () => {
 });
 
 client.on('message', async (msg) => {
-    if (msg.body.toLowerCase().startsWith('!milli ')) {
-        const query = msg.body.slice(7);
-        console.log(`Received query: ${query}`);
-        
-        try {
-            const result = await model.generateContent(query);
-            const response = await result.response;
-            const text = response.text();
-            msg.reply(text);
-        } catch (error) {
-            console.error('Error generating response:', error);
-            msg.reply('Sorry, I encountered an error while processing your request.');
+    // Debug: Log all incoming messages
+    console.log(`[DEBUG] Message from ${msg.from}: "${msg.body}"`);
+
+    const lowerBody = msg.body.toLowerCase();
+
+    // 1. Test command: !ping
+    if (lowerBody === '!ping') {
+        console.log('[DEBUG] !ping detected');
+        msg.reply('pong! MILLI is connected.');
+        return;
+    }
+
+    // 2. AI command: !milli
+    if (lowerBody.startsWith('!milli')) {
+        let query = '';
+        if (lowerBody.startsWith('!milli ')) {
+            query = msg.body.slice(7).trim();
+        } else if (lowerBody === '!milli') {
+            msg.reply('How can I help? Usage: !milli [your question]');
+            return;
+        }
+
+        if (query) {
+            console.log(`[DEBUG] AI query: ${query}`);
+            try {
+                const result = await model.generateContent(query);
+                const response = await result.response;
+                const text = response.text();
+                msg.reply(text);
+                console.log('[DEBUG] AI response sent.');
+            } catch (error) {
+                console.error('[ERROR] Gemini failure:', error);
+                msg.reply('Gemini error. Please check your API key in the .env file.');
+            }
         }
     }
 });
 
-client.initialize();
+client.initialize().catch(err => {
+    console.error('Failed to initialize WhatsApp client:', err);
+    console.log('TIP: If you see "auth timeout", try scanning the QR code faster or check your internet connection.');
+});
